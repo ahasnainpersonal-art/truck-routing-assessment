@@ -27,7 +27,7 @@ OVERLAP_LIMIT = 0.85  # reject alternatives that follow an existing route >85% o
 
 
 class _OrsBase:
-    def __init__(self, api_key: str, base_url: str = "https://api.openrouteservice.org", session=None):
+    def __init__(self, api_key: str, base_url: str = "https://api.heigit.org", session=None):
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
         self.session = session or requests.Session()

@@ -56,7 +56,7 @@ REST_FRAMEWORK = {
 # "fake" = offline demo data, "live" = real APIs.
 ROUTING_PROVIDER = os.environ.get("ROUTING_PROVIDER", "fake")
 ORS_API_KEY = os.environ.get("ORS_API_KEY", "")
-ORS_BASE_URL = os.environ.get("ORS_BASE_URL", "https://api.openrouteservice.org")
+ORS_BASE_URL = os.environ.get("ORS_BASE_URL", "https://api.heigit.org")
 OPEN_METEO_URL = os.environ.get("OPEN_METEO_URL", "https://api.open-meteo.com/v1/forecast")
 
 # Hourly forecasts only reach so far; trips can run for days after departure.
