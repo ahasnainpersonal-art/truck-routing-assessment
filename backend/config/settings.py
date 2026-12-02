@@ -29,8 +29,13 @@ MIDDLEWARE = [
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
 
-# No database: the app is stateless (results are computed per request).
-DATABASES = {}
+# Stateless app: SQLite provides Django's migration/admin infrastructure.
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": BASE_DIR / "db.sqlite3",
+    }
+}
 
 REDIS_URL = os.environ.get("REDIS_URL", "").strip()
 FILE_CACHE_DIR = os.environ.get("FILE_CACHE_DIR", "").strip()
@@ -60,10 +65,14 @@ USE_TZ = True
 TIME_ZONE = "UTC"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-CORS_ALLOWED_ORIGINS = os.environ.get(
-    "CORS_ALLOWED_ORIGINS",
-    "http://localhost:3000,http://127.0.0.1:3000,http://127.0.0.1:5173,http://localhost:5173",
-).split(",")
+CORS_ALLOWED_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in os.environ.get(
+        "CORS_ALLOWED_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000,http://127.0.0.1:5173,http://localhost:5173",
+    ).split(",")
+    if origin.strip().rstrip("/")
+]
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [],

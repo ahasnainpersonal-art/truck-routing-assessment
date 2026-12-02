@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 try:
     from timezonefinder import TimezoneFinder
-except ImportError:
+except (ImportError, ModuleNotFoundError):
     TimezoneFinder = None
 
 
