@@ -9,7 +9,7 @@ from math import cos, sin, sqrt
 
 from routing_core.sampling import haversine_miles
 
-from .base import LatLon, LocationNotFound, RawRoute, Weather
+from .base import GeocodedLocation, LatLon, LocationNotFound, RawRoute, RouteProgress, Weather
 
 CITIES: dict[str, LatLon] = {
     "dallas": (32.7767, -96.7970),
@@ -22,25 +22,33 @@ CITIES: dict[str, LatLon] = {
     "chicago": (41.8781, -87.6298),
     "memphis": (35.1495, -90.0490),
     "atlanta": (33.7490, -84.3880),
+    "bloomington": (39.1653, -86.5264),
+    "bloomington, il": (40.4842, -88.9937),
+    "bloomington, in": (39.1653, -86.5264),
     "phoenix": (33.4484, -112.0740),
     "los angeles": (34.0522, -118.2437),
 }
 
 
 class FakeGeocoder:
-    def geocode(self, query: str) -> LatLon:
+    def geocode(self, query: str) -> GeocodedLocation:
         text = query.strip().lower()
         # Accept raw "lat,lon" too.
         try:
             lat_s, lon_s = text.split(",")
             lat, lon = float(lat_s), float(lon_s)
             if -90 <= lat <= 90 and -180 <= lon <= 180:
-                return (lat, lon)
+                return GeocodedLocation(lat, lon, query.strip())
         except ValueError:
             pass
-        name = text.split(",")[0].strip()  # "Dallas, TX" -> "dallas"
+        name = text.split(",")[0].strip()
+        city = text.strip()
+        if city in CITIES:
+            lat, lon = CITIES[city]
+            return GeocodedLocation(lat, lon, query.strip())
         if name in CITIES:
-            return CITIES[name]
+            lat, lon = CITIES[name]
+            return GeocodedLocation(lat, lon, query.strip())
         raise LocationNotFound(f"Could not find a location for '{query}'.")
 
 
@@ -49,12 +57,25 @@ class FakeRouter:
     VARIANTS = [("A", 0.0, 55.0), ("B", 0.18, 52.0), ("C", -0.18, 58.0)]
     STEPS = 40
 
-    def get_routes(self, origin: LatLon, destination: LatLon) -> list[RawRoute]:
+    def get_routes(
+        self, origin: LatLon, destination: LatLon, departure_time: datetime | None = None
+    ) -> list[RawRoute]:
         routes = []
         for route_id, bend, speed in self.VARIANTS:
             geometry = self._curve(origin, destination, bend)
             miles = sum(haversine_miles(a, b) for a, b in zip(geometry, geometry[1:]))
-            routes.append(RawRoute(route_id, geometry, miles, miles / speed))
+            duration = miles / speed
+            progress = [
+                RouteProgress(miles * distance_fraction, duration * time_fraction)
+                for distance_fraction, time_fraction in (
+                    (0.0, 0.0),
+                    (0.25, 0.30),
+                    (0.50, 0.59),
+                    (0.75, 0.82),
+                    (1.0, 1.0),
+                )
+            ]
+            routes.append(RawRoute(route_id, geometry, miles, duration, progress))
         return routes
 
     def _curve(self, a: LatLon, b: LatLon, bend: float) -> list[LatLon]:

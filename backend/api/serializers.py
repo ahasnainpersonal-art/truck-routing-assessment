@@ -1,28 +1,36 @@
-from datetime import timedelta
+import re
+from datetime import datetime
 
-from django.conf import settings
-from django.utils import timezone
 from rest_framework import serializers
 
 MAX_LOAD_LB = 120_000  # well above the 80,000 lb US legal limit, to allow permits
 
 
+class DepartureDateTimeField(serializers.Field):
+    """Accept naive origin-local datetime-local values or offset-aware ISO timestamps."""
+
+    pattern = re.compile(
+        r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?$"
+    )
+
+    def to_internal_value(self, value):
+        if not isinstance(value, str) or not self.pattern.fullmatch(value):
+            raise serializers.ValidationError("Use YYYY-MM-DDTHH:MM or an ISO datetime with an offset.")
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise serializers.ValidationError("Enter a valid departure date and time.") from exc
+
+    def to_representation(self, value):
+        return value.isoformat()
+
+
 class AnalyzeRequestSerializer(serializers.Serializer):
     origin = serializers.CharField(max_length=200)
     destination = serializers.CharField(max_length=200)
-    departure_time = serializers.DateTimeField()
+    departure_time = DepartureDateTimeField()
     load_lb = serializers.IntegerField(min_value=0, max_value=MAX_LOAD_LB)
-
-    def validate_departure_time(self, value):
-        now = timezone.now()
-        if value < now - timedelta(hours=1):  # 1h grace: forecasts are hourly
-            raise serializers.ValidationError("Departure time is in the past.")
-        days = settings.MAX_DEPARTURE_DAYS_AHEAD
-        if value > now + timedelta(days=days):
-            raise serializers.ValidationError(
-                f"Forecasts only reach about {days} days ahead. Choose an earlier departure."
-            )
-        return value
+    spacing_miles = serializers.ChoiceField(choices=("auto", 10, 25, 50), default="auto")
 
     def validate(self, data):
         if data["origin"].strip().lower() == data["destination"].strip().lower():

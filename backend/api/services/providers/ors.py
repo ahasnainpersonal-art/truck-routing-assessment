@@ -7,13 +7,14 @@ waypoint sideways from its midpoint (left and right), and route through it.
 """
 
 from dataclasses import dataclass
+from math import isfinite
 
 import requests
 
 from routing_core.geo import bearing_degrees, offset_point, route_overlap, simplify
 from routing_core.sampling import LatLon, cumulative_miles, point_at
 
-from .base import LocationNotFound, ProviderError, RawRoute, RouteNotFound
+from .base import GeocodedLocation, LatLon, LocationNotFound, ProviderError, RawRoute, RouteNotFound
 from .http import UpstreamHTTPError, request_json
 
 METERS_PER_MILE = 1609.344
@@ -42,17 +43,30 @@ class _OrsBase:
 
 
 class OrsGeocoder(_OrsBase):
-    def geocode(self, query: str) -> LatLon:
+    def geocode(self, query: str) -> GeocodedLocation:
+        parts = query.strip().split(",")
+        if len(parts) == 2:
+            try:
+                lat, lon = float(parts[0]), float(parts[1])
+                if isfinite(lat) and isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180:
+                    return GeocodedLocation(lat, lon, query.strip())
+            except ValueError:
+                pass
         params = {"api_key": self.api_key, "text": query, "size": 1, "boundary.country": "US"}
         try:
-            data = self._call("GET", "/geocode/search", params=params, timeout=10)
+            data = self._call("GET", "/pelias/v1/search", params=params, timeout=30)
         except UpstreamHTTPError as exc:
             raise ProviderError(f"Geocoding failed: {exc.detail}") from exc
         features = data.get("features") or []
         if not features:
             raise LocationNotFound(f"Could not find a location for '{query}'.")
-        lon, lat = features[0]["geometry"]["coordinates"][:2]  # GeoJSON order is lon, lat
-        return (lat, lon)
+        try:
+            feature = features[0]
+            lon, lat = feature["geometry"]["coordinates"][:2]  # GeoJSON order is lon, lat
+            address = feature.get("properties", {}).get("label") or query
+            return GeocodedLocation(float(lat), float(lon), str(address))
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise ProviderError("Geocoding service returned an unexpected response.") from exc
 
 
 @dataclass(frozen=True)
@@ -63,11 +77,13 @@ class _Candidate:
 
 
 class OrsRouter(_OrsBase):
-    def get_routes(self, origin: LatLon, destination: LatLon) -> list[RawRoute]:
+    def get_routes(
+        self, origin: LatLon, destination: LatLon, departure_time=None
+    ) -> list[RawRoute]:
         try:
             base = self._directions([origin, destination])
         except UpstreamHTTPError as exc:
-            raise RouteNotFound(f"No drivable truck route found: {exc.detail}") from exc
+            raise RouteNotFound("No drivable truck route found.", detail=exc.detail) from exc
 
         kept = [base]
         simple = [simplify(base.geometry, 0.25)]  # coarse copies make overlap checks cheap
@@ -111,7 +127,7 @@ class OrsRouter(_OrsBase):
         }
         data = self._call(
             "POST",
-            f"/v2/directions/{PROFILE}/geojson",
+            f"/openrouteservice/v2/directions/{PROFILE}/geojson",
             json=body,
             headers={"Authorization": self.api_key},
             timeout=30,

@@ -1,10 +1,7 @@
 import { AnalyzeRequest, AnalyzeResponse, ApiErrorResponse, HeatmapRequest, HeatmapResponse } from '../types';
-import { generateMockAnalyzeResponse, generateMockHeatmapResponse } from './mockData';
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 
-// Default to mock mode in Bolt/preview environments unless explicitly set to 'false'
-export const isMockModeDefault = import.meta.env.VITE_USE_MOCK !== 'false';
 
 export class RouteAnalysisError extends Error {
   public status?: number;
@@ -47,18 +44,8 @@ function parseErrorMessage(data: unknown, fallbackMessage: string): string {
 
 export async function analyzeRoutes(
   req: AnalyzeRequest,
-  useMock = isMockModeDefault
+  signal?: AbortSignal
 ): Promise<AnalyzeResponse> {
-  if (useMock) {
-    // Simulate ~1.2s delay for mock preview
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-    return generateMockAnalyzeResponse(
-      req.origin || 'Atlanta, GA',
-      req.destination || 'Chicago, IL',
-      req.departure_time,
-      req.load_lb
-    );
-  }
 
   const url = `${BASE_URL.replace(/\/+$/, '')}/api/routes/analyze/`;
 
@@ -72,9 +59,11 @@ export async function analyzeRoutes(
       body: JSON.stringify({
         origin: req.origin.trim(),
         destination: req.destination.trim(),
-        departure_time: new Date(req.departure_time).toISOString(),
+        departure_time: req.departure_time,
         load_lb: Math.round(Number(req.load_lb)),
+        spacing_miles: req.spacing_miles,
       }),
+      signal,
     });
 
     if (!response.ok) {
@@ -100,13 +89,8 @@ export async function analyzeRoutes(
       throw err;
     }
 
-    const errorMsg =
-      err instanceof Error
-        ? err.message
-        : 'Failed to connect to route analysis service.';
-
     throw new RouteAnalysisError(
-      `Network error connecting to ${url}: ${errorMsg}. You can toggle "Mock Mode" in the header to preview sample route corridors.`,
+      'Could not reach the route analysis service. Check your connection and try again.',
       0
     );
   }
@@ -114,18 +98,8 @@ export async function analyzeRoutes(
 
 export async function fetchWeatherHeatmap(
   req: HeatmapRequest,
-  useMock = isMockModeDefault
+  signal?: AbortSignal
 ): Promise<HeatmapResponse> {
-  if (useMock) {
-    // Simulate background weather calculation delay (~400ms)
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    return generateMockHeatmapResponse(
-      req.origin,
-      req.destination,
-      req.departure_time,
-      req.load_lb
-    );
-  }
 
   const url = `${BASE_URL.replace(/\/+$/, '')}/api/weather/heatmap/`;
 
@@ -137,11 +111,11 @@ export async function fetchWeatherHeatmap(
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        origin: { lat: req.origin.lat, lon: req.origin.lon },
-        destination: { lat: req.destination.lat, lon: req.destination.lon },
-        departure_time: new Date(req.departure_time).toISOString(),
+        routes: req.routes,
+        departure_time: req.departure_time,
         load_lb: Math.round(Number(req.load_lb)),
       }),
+      signal,
     });
 
     if (!response.ok) {

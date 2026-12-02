@@ -3,13 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { useAnalyze } from './hooks/useAnalyze';
 import { TripForm } from './components/TripForm';
 import { ResultsPanel } from './components/ResultsPanel';
-import { RouteMap } from './components/RouteMap';
 import { getDefaultDeparture } from './utils/format';
-import { Truck, Shield, Database } from 'lucide-react';
+import { Truck, Shield } from 'lucide-react';
+
+const RouteMap = lazy(() => import('./components/RouteMap').then((module) => ({ default: module.RouteMap })));
 
 export default function App() {
   const {
@@ -19,12 +20,11 @@ export default function App() {
     isLoading,
     loadingMessage,
     error,
-    useMock,
-    setUseMock,
     executeAnalyze,
     heatmapData,
     isHeatmapLoading,
     heatmapError,
+    retryHeatmap,
     showHeatmap,
     setShowHeatmap,
     sliderHour,
@@ -40,6 +40,7 @@ export default function App() {
       destination: 'Chicago, IL',
       departure_time: getDefaultDeparture(),
       load_lb: 40000,
+      spacing_miles: 'auto',
     });
   }, [executeAnalyze]);
 
@@ -67,35 +68,12 @@ export default function App() {
           <span className="text-slate-500">FMCSA Weather-Load Compliance</span>
         </nav>
 
-        {/* Zone 3: API Mode Selector (Mock / Live Backend) */}
+        {/* Zone 3: Live backend status */}
         <div className="flex items-center gap-2 shrink-0">
-          <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[11px] font-mono">
-            <button
-              type="button"
-              onClick={() => setUseMock(true)}
-              className={`px-2.5 py-1 rounded-md transition-colors font-medium cursor-pointer ${
-                useMock
-                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/60'
-                  : 'text-slate-500 hover:text-slate-900'
-              }`}
-              title="Runs inside sandbox with realistic Atlanta to Chicago sample data"
-            >
-              Mock Data
-            </button>
-            <button
-              type="button"
-              onClick={() => setUseMock(false)}
-              className={`px-2.5 py-1 rounded-md transition-colors font-medium flex items-center gap-1 cursor-pointer ${
-                !useMock
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900'
-              }`}
-              title="Queries {VITE_API_BASE_URL}/api/routes/analyze/"
-            >
-              <Database className="w-3 h-3" />
-              <span>Live API</span>
-            </button>
-          </div>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-emerald-200 bg-emerald-50 text-[11px] font-mono font-medium text-emerald-700">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            Live API
+          </span>
         </div>
       </header>
 
@@ -106,7 +84,7 @@ export default function App() {
       <div className="flex-1 flex flex-col lg:flex-row overflow-hidden relative">
         {/* Left Sidebar: Form & Results */}
         <aside
-          className="w-full lg:w-[420px] lg:shrink-0 flex flex-col h-full bg-white border-t lg:border-t-0 lg:border-r border-slate-200 order-last lg:order-first z-10 overflow-hidden shadow-xs"
+          className="w-full lg:w-105 lg:shrink-0 flex flex-col h-full bg-white border-t lg:border-t-0 lg:border-r border-slate-200 order-last lg:order-first z-10 overflow-hidden shadow-xs"
           aria-label="Trip Configuration and Corridor Results"
         >
           <div className="flex-1 overflow-y-auto p-4 lg:p-5 space-y-6">
@@ -128,6 +106,9 @@ export default function App() {
                 initialOrigin={data?.origin?.query || 'Atlanta, GA'}
                 initialDestination={data?.destination?.query || 'Chicago, IL'}
                 initialLoadLb={data?.load_lb || 40000}
+                initialSpacing={data?.spacing_requested || 'auto'}
+                resolvedOrigin={data?.origin.resolved_address}
+                resolvedDestination={data?.destination.resolved_address}
               />
             </div>
 
@@ -160,23 +141,27 @@ export default function App() {
           className="flex-1 h-[45vh] lg:h-full relative order-first lg:order-last overflow-hidden"
           aria-label="Interactive Route Map"
         >
-          <RouteMap
-            origin={data?.origin}
-            destination={data?.destination}
-            routes={data?.routes || []}
-            selectedRouteId={selectedRouteId}
-            onSelectRoute={setSelectedRouteId}
-            heatmapData={heatmapData}
-            isHeatmapLoading={isHeatmapLoading}
-            heatmapError={heatmapError}
-            showHeatmap={showHeatmap}
-            onToggleHeatmap={() => setShowHeatmap(!showHeatmap)}
-            sliderHour={sliderHour}
-            onHourChange={setSliderHour}
-            isPlaying={isPlaying}
-            onTogglePlay={() => setIsPlaying(!isPlaying)}
-            departureTimeIso={data?.departure_time}
-          />
+          <Suspense fallback={<div className="h-full min-h-95 bg-slate-100" aria-label="Loading map" />}>
+            <RouteMap
+              origin={data?.origin}
+              destination={data?.destination}
+              routes={data?.routes || []}
+              selectedRouteId={selectedRouteId}
+              onSelectRoute={setSelectedRouteId}
+              heatmapData={heatmapData}
+              isHeatmapLoading={isHeatmapLoading}
+              heatmapError={heatmapError}
+              showHeatmap={showHeatmap}
+              onToggleHeatmap={() => setShowHeatmap(!showHeatmap)}
+              sliderHour={sliderHour}
+              onHourChange={setSliderHour}
+              isPlaying={isPlaying}
+              onTogglePlay={() => setIsPlaying(!isPlaying)}
+              departureTimeIso={data?.departure_time}
+              originTimeZone={data?.origin_tz || 'America/New_York'}
+              onRetryHeatmap={retryHeatmap}
+            />
+          </Suspense>
         </main>
       </div>
     </div>

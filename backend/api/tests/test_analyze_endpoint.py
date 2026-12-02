@@ -4,6 +4,8 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from api.services.providers.base import ProviderError
+
 URL = "/api/routes/analyze/"
 RISKS = {"low", "moderate", "high", "severe", "no_travel"}
 DEPARTURE = (timezone.now() + timedelta(days=1)).replace(minute=0, second=0, microsecond=0)
@@ -20,6 +22,7 @@ def payload(**overrides):
         "destination": "Houston, TX",
         "departure_time": DEPARTURE.isoformat(),
         "load_lb": 45000,
+        "spacing_miles": "auto",
     }
     body.update(overrides)
     return body
@@ -57,6 +60,9 @@ def test_checkpoints_are_ordered_and_consistent(client):
         miles = [c["mile"] for c in cps]
         assert miles == sorted(miles)
         assert all(c["risk"] in RISKS for c in cps)
+        assert cps[0]["start_mile"] == 0
+        assert cps[-1]["end_mile"] == pytest.approx(route["distance_miles"], abs=1.5)
+        assert all(a["end_mile"] == pytest.approx(b["start_mile"]) for a, b in zip(cps, cps[1:]))
         # checkpoint segments and the summary both cover the whole route
         assert sum(c["segment_miles"] for c in cps) == pytest.approx(route["distance_miles"], abs=1.5)
         assert sum(route["summary"]["miles_by_risk"].values()) == pytest.approx(
@@ -77,6 +83,45 @@ def test_spacing_depends_on_route_length(client):
     long_ = post(client, origin="Denver", destination="Chicago").json()  # ~900 mi
     assert short["routes"][0]["spacing_miles"] == 25
     assert long_["routes"][0]["spacing_miles"] == 50
+
+
+def test_invalid_spacing_value_is_400(client):
+    assert post(client, spacing_miles=400).status_code == 400
+
+
+def test_spacing_is_selected_once_for_every_route(client):
+    data = post(client, spacing_miles=10).json()
+    assert data["spacing_requested"] == 10
+    assert data["spacing_used"] == 10
+    assert {route["spacing_miles"] for route in data["routes"]} == {10}
+
+
+def test_response_has_resolved_addresses_timezones_and_fastest_tradeoff(client):
+    data = post(client).json()
+    assert data["origin"]["resolved_address"] == "Dallas, TX"
+    assert data["destination"]["resolved_address"] == "Houston, TX"
+    assert data["origin_tz"] == "America/Chicago"
+    assert data["departure_time"].endswith("Z")
+    assert data["fastest_route_id"]
+    assert set(data["vs_fastest"]) == {
+        "extra_hours",
+        "severe_miles_avoided",
+        "high_miles_avoided",
+        "no_travel_miles_avoided",
+    }
+    assert all(checkpoint["tz"] == "America/Chicago" for route in data["routes"] for checkpoint in route["checkpoints"])
+
+
+def test_same_resolved_point_is_rejected(client):
+    res = post(client, destination="32.7767,-96.7970")
+    assert res.status_code == 400
+    assert "0.1 miles" in res.json()["detail"]
+
+
+def test_nonexistent_origin_local_time_is_rejected(client):
+    res = post(client, departure_time="2026-03-08T02:30")
+    assert res.status_code == 400
+    assert "does not exist" in res.json()["detail"]
 
 
 def test_heavier_load_never_lowers_risk(client):
@@ -101,6 +146,18 @@ def test_unknown_location_is_400(client):
     res = post(client, origin="Atlantis")
     assert res.status_code == 400
     assert "Atlantis" in res.json()["detail"]
+
+
+def test_upstream_error_is_generic_and_does_not_leak_provider_details(client, monkeypatch):
+    def fail_provider_setup():
+        raise ProviderError("provider error", detail="failed https://api.test/path?key=secret-value")
+
+    monkeypatch.setattr("api.views.get_providers", fail_provider_setup)
+    response = post(client)
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == "Route analysis is temporarily unavailable."
+    assert "secret-value" not in response.content.decode()
 
 
 @pytest.mark.parametrize(

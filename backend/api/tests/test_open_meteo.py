@@ -77,6 +77,18 @@ def test_multiple_locations_keep_their_order(wx):
 
 
 @responses.activate
+def test_duplicate_rounded_locations_require_one_lookup(wx):
+    install_server()
+    wx.get_weather([
+        (30.001, -95.001, T),
+        (30.004, -95.004, T),
+        (30.003, -95.002, T),
+    ])
+    q = query_of(responses.calls[0])
+    assert len(q["latitude"]) == 1
+
+
+@responses.activate
 def test_same_place_many_hours_is_one_location_in_the_request(wx):
     install_server()
     out = wx.get_weather([(30.001, -95.001, T), (30.004, -95.004, T + timedelta(hours=1))])
@@ -109,10 +121,49 @@ def test_second_identical_request_comes_from_cache(wx):
 
 
 @responses.activate
+def test_cache_failures_do_not_break_weather_requests():
+    class FailingCache:
+        def get_many(self, keys):
+            raise RuntimeError("cache offline")
+
+        def set_many(self, values, timeout):
+            raise RuntimeError("cache offline")
+
+    install_server()
+    provider = OpenMeteoWeather(URL, cache=FailingCache())
+    (weather,) = provider.get_weather([(30.0, -95.0, T)])
+    assert weather.wind_mph == 44.0
+    assert len(responses.calls) == 1
+
+
+@responses.activate
 def test_requests_are_chunked(wx):
     install_server()
     wx.get_weather([(20.0 + i * 0.1, -95.0, T) for i in range(120)])
-    assert len(responses.calls) == 3  # 50 + 50 + 20
+    assert len(responses.calls) == 2  # 100 + 20
+
+
+@responses.activate
+def test_wind_uses_nearest_hour_and_precipitation_uses_ending_hour(wx):
+    def callback(request):
+        d = date(2026, 11, 10)
+        hourly = location(
+            30.0,
+            d,
+            d,
+            rain=[hour / 100 for hour in range(24)],
+            showers=[0.0] * 24,
+            snowfall=[hour / 10 for hour in range(24)],
+        )
+        return (200, {}, json.dumps(hourly))
+
+    responses.add_callback(responses.GET, URL, callback=callback, content_type="application/json")
+    eta = T + timedelta(minutes=10)
+    (weather,) = wx.get_weather([(30.0, -95.0, eta)])
+
+    assert weather.wind_mph == 44.0  # nearest hour is 14:00
+    assert weather.rain_in_hr == pytest.approx(0.15)  # preceding hour ends at 15:00
+    assert weather.snow_in_hr == pytest.approx(1.5)
 
 
 @responses.activate
@@ -123,7 +174,48 @@ def test_missing_value_is_an_error_not_calm_weather(wx):
         return (200, {}, json.dumps(location(30.0, d, d, wind_speed_10m=bad)))
 
     responses.add_callback(responses.GET, URL, callback=callback, content_type="application/json")
-    with pytest.raises(ProviderError, match="No forecast"):
+    with pytest.raises(ProviderError, match="missing or invalid"):
+        wx.get_weather([(30.0, -95.0, T)])
+
+
+@pytest.mark.parametrize("bad_value", [float("nan"), float("inf")])
+@responses.activate
+def test_non_finite_weather_value_is_an_error(wx, bad_value):
+    def callback(request):
+        d = date(2026, 11, 10)
+        values = [30.0] * 24
+        values[14] = bad_value
+        return (200, {}, json.dumps(location(30.0, d, d, wind_speed_10m=values)))
+
+    responses.add_callback(responses.GET, URL, callback=callback, content_type="application/json")
+    with pytest.raises(ProviderError, match="missing or invalid"):
+        wx.get_weather([(30.0, -95.0, T)])
+
+
+@responses.activate
+def test_wrong_hourly_array_length_is_an_error(wx):
+    def callback(request):
+        d = date(2026, 11, 10)
+        return (200, {}, json.dumps(location(30.0, d, d, rain=[0.1] * 23)))
+
+    responses.add_callback(responses.GET, URL, callback=callback, content_type="application/json")
+    with pytest.raises(ProviderError, match="incomplete hourly arrays"):
+        wx.get_weather([(30.0, -95.0, T)])
+
+
+@responses.activate
+def test_missing_requested_timestamp_is_an_error(wx):
+    def callback(request):
+        d = date(2026, 11, 10)
+        payload = location(30.0, d, d)
+        hourly = payload["hourly"]
+        missing_index = hourly["time"].index("2026-11-10T14:00")
+        for key in ("time", "wind_speed_10m", "rain", "showers", "snowfall"):
+            del hourly[key][missing_index]
+        return (200, {}, json.dumps(payload))
+
+    responses.add_callback(responses.GET, URL, callback=callback, content_type="application/json")
+    with pytest.raises(ProviderError, match="No forecast available"):
         wx.get_weather([(30.0, -95.0, T)])
 
 

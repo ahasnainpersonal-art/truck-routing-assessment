@@ -1,4 +1,4 @@
-import { AnalyzeResponse, RouteResult, Checkpoint, Risk, HeatmapResponse } from '../types';
+import { AnalyzeResponse, RouteResult, Checkpoint, Risk, HeatmapResponse, SpacingMiles } from '../types';
 
 /**
  * Generates realistic interpolated points between two coordinates with optional sway
@@ -25,7 +25,8 @@ export function generateMockAnalyzeResponse(
   originQuery = 'Atlanta, GA',
   destQuery = 'Chicago, IL',
   departureIso?: string,
-  loadWeight = 40000
+  loadWeight = 40000,
+  spacingRequested: SpacingMiles = 'auto'
 ): AnalyzeResponse {
   const baseDeparture = departureIso ? new Date(departureIso) : new Date();
 
@@ -84,6 +85,24 @@ export function generateMockAnalyzeResponse(
     [41.8781, -87.6298], // Chicago
   ];
 
+  const originCoordinates = originQuery.toLowerCase().includes('atlanta')
+    ? [33.749, -84.388] as [number, number]
+    : [33.749, -84.388] as [number, number];
+  const destinationCoordinates = destQuery.toLowerCase().includes('bloomington')
+    ? (destQuery.toLowerCase().includes('il')
+      ? [40.4842, -88.9937] as [number, number]
+      : [39.1653, -86.5264] as [number, number])
+    : destQuery.toLowerCase().includes('chicago')
+      ? [41.8781, -87.6298] as [number, number]
+      : [41.8781, -87.6298] as [number, number];
+
+  waypoints1.splice(0, 1, originCoordinates);
+  waypoints1[waypoints1.length - 1] = destinationCoordinates;
+  waypoints2.splice(0, 1, originCoordinates);
+  waypoints2[waypoints2.length - 1] = destinationCoordinates;
+  waypoints3.splice(0, 1, originCoordinates);
+  waypoints3[waypoints3.length - 1] = destinationCoordinates;
+
   // Build dense geometries
   const buildGeometry = (pts: [number, number][]): [number, number][] => {
     const fullGeo: [number, number][] = [];
@@ -104,36 +123,47 @@ export function generateMockAnalyzeResponse(
     pts: [number, number][],
     totalMiles: number,
     totalHours: number,
-    riskSequence: { risk: Risk; driver: 'wind' | 'rain' | 'snow' | 'load'; wind: number; rain: number; snow: number; loadRule?: boolean }[]
+    riskSequence: { risk: Risk; driver: 'wind' | 'rain' | 'snow' | 'load'; wind: number; rain: number; snow: number }[],
+    spacingMiles: number
   ): Checkpoint[] => {
-    const count = riskSequence.length;
-    const segmentMiles = totalMiles / count;
+    const markers: number[] = [];
+    for (let mile = 0; mile < totalMiles; mile += spacingMiles) markers.push(mile);
+    markers.push(totalMiles);
+    const boundaries = [0, ...markers.slice(1).map((mile, i) => (markers[i] + mile) / 2), totalMiles];
     const checkpoints: Checkpoint[] = [];
 
-    for (let i = 0; i < count; i++) {
-      const ratio = (i + 1) / count;
+    for (let i = 0; i < markers.length; i++) {
+      const ratio = markers[i] / totalMiles;
       const ptIdx = Math.min(Math.floor(ratio * (pts.length - 1)), pts.length - 1);
       const coord = pts[ptIdx];
-      const mile = Math.round((i + 1) * segmentMiles);
+      const mile = markers[i];
       const hoursFromDep = (ratio * totalHours);
       const etaDate = new Date(baseDeparture.getTime() + hoursFromDep * 3600 * 1000);
 
-      const item = riskSequence[i];
-      // Check if weight causes load_rule_applied
-      const isLoadRule = item.loadRule || (loadWeight > 65000 && item.wind > 28);
-      const effectiveRisk = isLoadRule && item.risk === 'moderate' ? 'high' : item.risk;
+      const riskIndex = Math.min(Math.floor(ratio * (riskSequence.length - 1)), riskSequence.length - 1);
+      const item = riskSequence[riskIndex];
+      const riskRank: Record<Risk, number> = { low: 0, moderate: 1, high: 2, severe: 3, no_travel: 4 };
+      let loadRisk: Risk = 'low';
+      if (item.wind >= 55) loadRisk = 'no_travel';
+      else if (item.wind >= 45 && item.wind < 55 && loadWeight > 30000) loadRisk = 'no_travel';
+      else if (item.wind >= 35 && item.wind < 45 && loadWeight > 40000) loadRisk = 'severe';
+      const effectiveRisk = riskRank[loadRisk] > riskRank[item.risk] ? loadRisk : item.risk;
+      const isLoadRule = riskRank[loadRisk] > riskRank[item.risk];
 
       checkpoints.push({
         lat: coord[0],
         lon: coord[1],
-        mile,
-        segment_miles: Math.round(segmentMiles),
+        mile: Number(mile.toFixed(1)),
+        start_mile: Number(boundaries[i].toFixed(1)),
+        end_mile: Number(boundaries[i + 1].toFixed(1)),
+        segment_miles: Number((boundaries[i + 1] - boundaries[i]).toFixed(1)),
         eta: etaDate.toISOString(),
+        tz: coord[1] > -85 ? 'America/New_York' : 'America/Chicago',
         wind_mph: item.wind,
         rain_in_hr: item.rain,
         snow_in_hr: item.snow,
         risk: effectiveRisk,
-        driver: isLoadRule ? 'load' : item.driver,
+        driver: isLoadRule ? 'load' : effectiveRisk === 'low' ? 'none' : item.driver,
         load_rule_applied: isLoadRule,
       });
     }
@@ -235,9 +265,10 @@ export function generateMockAnalyzeResponse(
     };
   };
 
-  const cp1 = createCheckpoints(waypoints1, 716, 11.4, route1Risks);
-  const cp2 = createCheckpoints(waypoints2, 742, 11.9, route2Risks);
-  const cp3 = createCheckpoints(waypoints3, 778, 12.6, route3Risks);
+  const spacingUsed = spacingRequested === 'auto' ? 50 : spacingRequested;
+  const cp1 = createCheckpoints(waypoints1, 716, 11.4, route1Risks, spacingUsed);
+  const cp2 = createCheckpoints(waypoints2, 742, 11.9, route2Risks, spacingUsed);
+  const cp3 = createCheckpoints(waypoints3, 778, 12.6, route3Risks, spacingUsed);
 
   const routes: RouteResult[] = [
     {
@@ -246,7 +277,7 @@ export function generateMockAnalyzeResponse(
       is_recommended: true,
       distance_miles: 716,
       duration_hours: 11.4,
-      spacing_miles: 48,
+      spacing_miles: spacingRequested === 'auto' ? 50 : spacingRequested,
       geometry: geo1,
       summary: buildSummary(cp1),
       checkpoints: cp1,
@@ -257,7 +288,7 @@ export function generateMockAnalyzeResponse(
       is_recommended: false,
       distance_miles: 742,
       duration_hours: 11.9,
-      spacing_miles: 49,
+      spacing_miles: spacingRequested === 'auto' ? 50 : spacingRequested,
       geometry: geo2,
       summary: buildSummary(cp2),
       checkpoints: cp2,
@@ -268,7 +299,7 @@ export function generateMockAnalyzeResponse(
       is_recommended: false,
       distance_miles: 778,
       duration_hours: 12.6,
-      spacing_miles: 52,
+      spacing_miles: spacingRequested === 'auto' ? 50 : spacingRequested,
       geometry: geo3,
       summary: buildSummary(cp3),
       checkpoints: cp3,
@@ -278,17 +309,29 @@ export function generateMockAnalyzeResponse(
   return {
     origin: {
       query: originQuery,
+      resolved_address: originQuery,
       lat: 33.749,
       lon: -84.388,
     },
     destination: {
       query: destQuery,
-      lat: 41.8781,
-      lon: -87.6298,
+      resolved_address: destQuery,
+      lat: destinationCoordinates[0],
+      lon: destinationCoordinates[1],
     },
     departure_time: baseDeparture.toISOString(),
     load_lb: loadWeight,
+    origin_tz: 'America/New_York',
+    spacing_requested: spacingRequested,
+    spacing_used: spacingRequested === 'auto' ? 50 : spacingRequested,
     recommended_route_id: 'rt-i65-recommended',
+    fastest_route_id: 'rt-i65-recommended',
+    vs_fastest: {
+      extra_hours: 0,
+      severe_miles_avoided: 0,
+      high_miles_avoided: 0,
+      no_travel_miles_avoided: 0,
+    },
     decided_by: 'lowest_risk_exposure',
     explanation:
       'Route A (I-65 N) minimizes severe winter weather exposure across the Midwest corridor. Routes B and C encounter active squalls and unsafe 55+ mph crosswind thresholds.',
@@ -301,42 +344,33 @@ export function generateMockAnalyzeResponse(
 }
 
 export function generateMockHeatmapResponse(
-  origin = { lat: 33.749, lon: -84.388 },
-  destination = { lat: 41.8781, lon: -87.6298 },
-  departureIso?: string,
+  routes: [number, number][][],
+  departureIso: string,
   loadWeight = 40000
 ): HeatmapResponse {
-  const startTime = departureIso ? new Date(departureIso).toISOString() : new Date().toISOString();
+  const startTime = new Date(departureIso).toISOString();
   const hours = 48;
-
-  // Grid bounding box with corridor margins
-  const minLat = Math.min(origin.lat, destination.lat) - 1.2;
-  const maxLat = Math.max(origin.lat, destination.lat) + 1.2;
-  const minLon = Math.min(origin.lon, destination.lon) - 2.5;
-  const maxLon = Math.max(origin.lon, destination.lon) + 2.5;
-
-  const latStep = 0.5;
-  const lonStep = 0.6;
-  const cells: [number, number][] = [];
-
-  for (let lat = minLat; lat <= maxLat; lat += latStep) {
-    for (let lon = minLon; lon <= maxLon; lon += lonStep) {
-      cells.push([Number(lat.toFixed(4)), Number(lon.toFixed(4))]);
+  const cellKeys = new Set<string>();
+  for (const route of routes) {
+    const stride = Math.max(1, Math.ceil(route.length / 40));
+    for (let i = 0; i < route.length; i += stride) {
+      cellKeys.add(`${route[i][0].toFixed(3)},${route[i][1].toFixed(3)}`);
+    }
+    if (route.length) {
+      const last = route[route.length - 1];
+      cellKeys.add(`${last[0].toFixed(3)},${last[1].toFixed(3)}`);
     }
   }
+  const cells: [number, number][] = [...cellKeys]
+    .slice(0, 120)
+    .map((key) => key.split(',').map(Number) as [number, number]);
 
   const numCells = cells.length;
   const risk: number[][] = [];
-  const wind_mph: number[][] = [];
-  const rain_in_hr: number[][] = [];
-  const snow_in_hr: number[][] = [];
 
   // Generate 0..48 hours of weather data
   for (let h = 0; h <= hours; h++) {
     const hourRisk: number[] = new Array(numCells);
-    const hourWind: number[] = new Array(numCells);
-    const hourRain: number[] = new Array(numCells);
-    const hourSnow: number[] = new Array(numCells);
 
     // Dynamic storm center tracks smoothly from southwest to northeast
     const stormProgress = h / hours;
@@ -392,35 +426,27 @@ export function generateMockHeatmapResponse(
         snow = cLat > 37.0 ? Number((1.4 + (intensity - 0.87) * 2.2).toFixed(2)) : 0;
       }
 
-      // Check load rule
-      if (loadWeight > 70000 && wind > 30 && cellRisk < 3) {
-        cellRisk = Math.min(4, cellRisk + 1);
-      } else if (loadWeight < 25000 && wind > 35 && cellRisk < 3) {
-        cellRisk = Math.min(4, cellRisk + 1);
-      }
+      const loadRisk = wind >= 55
+        ? 4
+        : wind >= 45 && wind < 55 && loadWeight > 30000
+          ? 4
+          : wind >= 35 && wind < 45 && loadWeight > 40000
+            ? 3
+            : 0;
+      cellRisk = Math.max(cellRisk, loadRisk);
 
       hourRisk[i] = cellRisk;
-      hourWind[i] = wind;
-      hourRain[i] = rain;
-      hourSnow[i] = snow;
     }
 
     risk.push(hourRisk);
-    wind_mph.push(hourWind);
-    rain_in_hr.push(hourRain);
-    snow_in_hr.push(hourSnow);
   }
 
   return {
     start_time: startTime,
     hours,
-    load_lb: loadWeight,
-    cell_size: { lat: latStep, lon: lonStep },
+    cell_size: { lat: 0.3, lon: 0.3 },
     cells,
     risk,
-    wind_mph,
-    rain_in_hr,
-    snow_in_hr,
   };
 }
 

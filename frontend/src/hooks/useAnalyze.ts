@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { AnalyzeRequest, AnalyzeResponse, HeatmapResponse, RouteResult } from '../types';
-import { analyzeRoutes, fetchWeatherHeatmap, isMockModeDefault, RouteAnalysisError } from '../api/client';
+import { analyzeRoutes, fetchWeatherHeatmap, RouteAnalysisError } from '../api/client';
 
 const PROGRESS_STAGES = [
   'Querying highway corridor alternatives...',
@@ -16,7 +16,7 @@ export function useAnalyze() {
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [loadingMessage, setLoadingMessage] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
-  const [useMock, setUseMock] = useState<boolean>(isMockModeDefault);
+
 
   // Heatmap State
   const [heatmapData, setHeatmapData] = useState<HeatmapResponse | null>(null);
@@ -28,6 +28,9 @@ export function useAnalyze() {
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const playTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const analyzeControllerRef = useRef<AbortController | null>(null);
+  const heatmapControllerRef = useRef<AbortController | null>(null);
+  const lastHeatmapRequestRef = useRef<{ result: AnalyzeResponse } | null>(null);
 
   const clearProgressTimer = () => {
     if (timerRef.current) {
@@ -36,13 +39,12 @@ export function useAnalyze() {
     }
   };
 
-  const startProgressCycle = (isMock: boolean) => {
+  const startProgressCycle = () => {
     clearProgressTimer();
     let index = 0;
     setLoadingMessage(PROGRESS_STAGES[0]);
 
-    // Fast pace for mock mode (approx 250ms per step), ~1000ms for live mode (~5s total)
-    const intervalMs = isMock ? 260 : 1000;
+    const intervalMs = 1000;
 
     timerRef.current = setInterval(() => {
       index++;
@@ -54,46 +56,64 @@ export function useAnalyze() {
 
   // Background fetch for the weather heatmap after a successful analyze response
   const triggerHeatmapFetch = useCallback(
-    async (analyzeResult: AnalyzeResponse, departureIso: string, mockMode: boolean) => {
+    async (analyzeResult: AnalyzeResponse) => {
+      heatmapControllerRef.current?.abort();
+      const controller = new AbortController();
+      heatmapControllerRef.current = controller;
       setIsHeatmapLoading(true);
       setHeatmapError(null);
 
       try {
         const heatmap = await fetchWeatherHeatmap(
           {
-            origin: { lat: analyzeResult.origin.lat, lon: analyzeResult.origin.lon },
-            destination: { lat: analyzeResult.destination.lat, lon: analyzeResult.destination.lon },
-            departure_time: departureIso,
+            routes: analyzeResult.routes.map((route) => route.geometry),
+            departure_time: analyzeResult.departure_time,
             load_lb: analyzeResult.load_lb,
           },
-          mockMode
+          controller.signal
         );
+        if (controller.signal.aborted) return;
         setHeatmapData(heatmap);
         setSliderHour(0);
       } catch (err: unknown) {
-        setHeatmapError('Heatmap unavailable');
+        if (controller.signal.aborted) return;
+        setHeatmapError(err instanceof Error ? err.message : 'Weather heatmap could not be loaded.');
       } finally {
-        setIsHeatmapLoading(false);
+        if (!controller.signal.aborted) setIsHeatmapLoading(false);
       }
     },
     []
   );
 
+  const retryHeatmap = useCallback(() => {
+    const last = lastHeatmapRequestRef.current;
+    if (last) void triggerHeatmapFetch(last.result);
+  }, [triggerHeatmapFetch]);
+
   const executeAnalyze = useCallback(
     async (request: AnalyzeRequest) => {
+      analyzeControllerRef.current?.abort();
+      heatmapControllerRef.current?.abort();
+      const controller = new AbortController();
+      analyzeControllerRef.current = controller;
       setIsLoading(true);
       setError(null);
       setIsPlaying(false);
-      startProgressCycle(useMock);
+      setHeatmapData(null);
+      setHeatmapError(null);
+      setIsHeatmapLoading(false);
+      startProgressCycle();
 
       try {
-        const result = await analyzeRoutes(request, useMock);
+        const result = await analyzeRoutes(request, controller.signal);
+        if (controller.signal.aborted) return;
         setData(result);
         setSelectedRouteId(result.recommended_route_id || result.routes[0]?.id || null);
 
-        // Background call once after successful analyze response (non-blocking)
-        triggerHeatmapFetch(result, request.departure_time, useMock);
+        lastHeatmapRequestRef.current = { result };
+        void triggerHeatmapFetch(result);
       } catch (err: unknown) {
+        if (controller.signal.aborted) return;
         if (err instanceof RouteAnalysisError) {
           setError(err.message);
         } else if (err instanceof Error) {
@@ -102,12 +122,14 @@ export function useAnalyze() {
           setError('An unexpected error occurred while analyzing routes.');
         }
       } finally {
-        clearProgressTimer();
-        setIsLoading(false);
-        setLoadingMessage('');
+        if (!controller.signal.aborted) {
+          clearProgressTimer();
+          setIsLoading(false);
+          setLoadingMessage('');
+        }
       }
     },
-    [useMock, triggerHeatmapFetch]
+    [triggerHeatmapFetch]
   );
 
   // Play/Pause timer: advances 1 hour every 400 ms, loop at the end
@@ -136,6 +158,8 @@ export function useAnalyze() {
   useEffect(() => {
     return () => {
       clearProgressTimer();
+      analyzeControllerRef.current?.abort();
+      heatmapControllerRef.current?.abort();
       if (playTimerRef.current) {
         clearInterval(playTimerRef.current);
       }
@@ -157,9 +181,8 @@ export function useAnalyze() {
     loadingMessage,
     error,
     setError,
-    useMock,
-    setUseMock,
     executeAnalyze,
+    retryHeatmap,
     // Heatmap & Time Slider State
     heatmapData,
     isHeatmapLoading,

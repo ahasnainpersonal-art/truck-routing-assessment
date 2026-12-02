@@ -43,8 +43,10 @@ export function getRiskBadgeStyle(risk: Risk): { background: string; color: stri
   }
 }
 
-export function getDriverLabel(driver: 'wind' | 'rain' | 'snow' | 'load'): string {
+export function getDriverLabel(driver: 'none' | 'wind' | 'rain' | 'snow' | 'load'): string {
   switch (driver) {
+    case 'none':
+      return 'None';
     case 'wind':
       return 'High Crosswinds';
     case 'rain':

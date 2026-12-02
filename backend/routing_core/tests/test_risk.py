@@ -1,3 +1,5 @@
+import random
+
 import pytest
 
 from routing_core.risk import (
@@ -117,9 +119,98 @@ def test_no_travel_from_any_single_factor():
 
 
 def test_calm_weather_is_low():
-    assert assess_weather(5, 0, 0, 80_000).level == Risk.LOW
+    result = assess_weather(5, 0, 0, 80_000)
+    assert result.level == Risk.LOW
+    assert result.driver == "none"
 
 
 def test_negative_input_rejected():
     with pytest.raises(ValueError):
         assess_weather(-1, 0, 0, 0)
+
+
+@pytest.mark.parametrize("value", [None, float("nan"), float("inf"), float("-inf")])
+def test_non_finite_weather_or_load_input_rejected(value):
+    with pytest.raises(ValueError):
+        assess_weather(value, 0, 0, 0)
+
+
+@pytest.mark.parametrize(
+    "mph, load, expected",
+    [
+        (24.9, 120_000, Risk.LOW),
+        (25.0, 120_000, Risk.MODERATE),
+        (34.9, 40_001, Risk.MODERATE),
+        (35.0, 40_000, Risk.HIGH),
+        (35.0, 40_001, Risk.SEVERE),
+        (44.9, 40_001, Risk.SEVERE),
+        (45.0, 30_000, Risk.SEVERE),
+        (45.0, 30_001, Risk.NO_TRAVEL),
+        (54.9, 30_001, Risk.NO_TRAVEL),
+        (55.0, 0, Risk.NO_TRAVEL),
+    ],
+)
+def test_wind_load_boundary_matrix(mph, load, expected):
+    assert assess_weather(mph, 0, 0, load).level == expected
+
+
+@pytest.mark.parametrize(
+    "rain, expected",
+    [
+        (0.099, Risk.LOW),
+        (0.100, Risk.MODERATE),
+        (0.250, Risk.MODERATE),
+        (0.251, Risk.HIGH),
+        (0.500, Risk.HIGH),
+        (0.501, Risk.SEVERE),
+        (1.000, Risk.SEVERE),
+        (1.001, Risk.NO_TRAVEL),
+    ],
+)
+def test_rain_full_boundary_matrix(rain, expected):
+    assert classify_rain(rain) == expected
+
+
+@pytest.mark.parametrize(
+    "snow, expected",
+    [
+        (0.499, Risk.LOW),
+        (0.500, Risk.MODERATE),
+        (1.000, Risk.MODERATE),
+        (1.001, Risk.HIGH),
+        (2.000, Risk.HIGH),
+        (2.001, Risk.SEVERE),
+        (3.000, Risk.SEVERE),
+        (3.001, Risk.NO_TRAVEL),
+    ],
+)
+def test_snow_full_boundary_matrix(snow, expected):
+    assert classify_snow(snow) == expected
+
+
+@pytest.mark.parametrize("classifier", [classify_wind, classify_rain, classify_snow])
+@pytest.mark.parametrize("value", [None, True, float("nan"), float("inf"), float("-inf"), -0.001])
+def test_direct_classifiers_reject_invalid_inputs(classifier, value):
+    with pytest.raises(ValueError):
+        classifier(value)
+
+
+@pytest.mark.parametrize("load", [None, True, float("nan"), float("inf"), -1])
+def test_load_rule_rejects_invalid_load(load):
+    with pytest.raises(ValueError):
+        apply_load_rules(40, load)
+
+
+def test_seeded_random_monotonicity_for_each_input():
+    rng = random.Random(20261202)
+    for _ in range(500):
+        wind = rng.uniform(0, 80)
+        rain = rng.uniform(0, 2)
+        snow = rng.uniform(0, 4)
+        load = rng.uniform(0, 120_000)
+        base = assess_weather(wind, rain, snow, load).level
+
+        assert assess_weather(wind + 1, rain, snow, load).level >= base
+        assert assess_weather(wind, rain + 0.01, snow, load).level >= base
+        assert assess_weather(wind, rain, snow + 0.01, load).level >= base
+        assert assess_weather(wind, rain, snow, load + 100).level >= base

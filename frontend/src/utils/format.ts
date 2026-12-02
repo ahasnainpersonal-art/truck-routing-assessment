@@ -65,6 +65,38 @@ export function formatLocalEta(isoString: string): string {
   return `${dateStr}, ${timeStr}`;
 }
 
+export function formatZonedEta(isoString: string, timeZone: string): string {
+  if (!isoString) return '--:--';
+  const date = new Date(isoString);
+  if (isNaN(date.getTime())) return isoString;
+  try {
+    return new Intl.DateTimeFormat([], {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZone,
+      timeZoneName: 'short',
+    }).format(date);
+  } catch {
+    return formatLocalEta(isoString);
+  }
+}
+
+export function formatViewerEta(isoString: string): string {
+  if (!isoString) return '--:--';
+  const date = new Date(isoString);
+  if (isNaN(date.getTime())) return isoString;
+  return new Intl.DateTimeFormat([], {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  }).format(date);
+}
+
 /**
  * Returns datetime formatted for `<input type="datetime-local">` (YYYY-MM-DDTHH:mm).
  */
@@ -100,7 +132,7 @@ export function getMinDeparture(): string {
  */
 export function getMaxDeparture(): string {
   const d = new Date();
-  d.setDate(d.getDate() + 7);
+  d.setDate(d.getDate() + 10);
   return toDatetimeLocalValue(d);
 }
 
@@ -115,14 +147,18 @@ export function getRouteLetter(rank: number): string {
 /**
  * Formats time slider label into "Tue 3 PM, +5 h" in local timezone.
  */
-export function formatSliderTime(startTimeIso: string, hoursOffset: number): string {
+export function formatSliderTime(startTimeIso: string, hoursOffset: number, timeZone?: string): string {
   if (!startTimeIso) return `+${hoursOffset} h`;
   const baseDate = new Date(startTimeIso);
   if (isNaN(baseDate.getTime())) return `+${hoursOffset} h`;
   const targetDate = new Date(baseDate.getTime() + hoursOffset * 3600 * 1000);
 
-  const weekday = targetDate.toLocaleDateString([], { weekday: 'short' });
-  const time = targetDate.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  return `${weekday} ${time}, +${hoursOffset} h`;
+  const formatter = new Intl.DateTimeFormat([], {
+    weekday: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+    ...(timeZone ? { timeZone } : {}),
+  });
+  return `${formatter.format(targetDate)}, +${hoursOffset} h`;
 }
 

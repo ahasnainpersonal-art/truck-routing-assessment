@@ -7,7 +7,7 @@ give each checkpoint the stretch of road it represents.
 
 from bisect import bisect_right
 from dataclasses import dataclass
-from math import asin, cos, radians, sin, sqrt
+from math import asin, ceil, cos, isfinite, radians, sin, sqrt
 
 EARTH_RADIUS_MILES = 3958.8
 LatLon = tuple[float, float]
@@ -18,7 +18,12 @@ class SamplePoint:
     lat: float
     lon: float
     mile: float  # distance from the origin along the route
-    segment_miles: float  # road this checkpoint stands for (sums to route length)
+    start_mile: float
+    end_mile: float
+
+    @property
+    def segment_miles(self) -> float:
+        return self.end_mile - self.start_mile
 
 
 def haversine_miles(a: LatLon, b: LatLon) -> float:
@@ -62,6 +67,24 @@ def choose_spacing(total_miles: float) -> int:
     return 50
 
 
+def resolve_spacing(requested: str | int, route_miles: list[float], max_checkpoints: int = 150) -> tuple[int, bool]:
+    """Choose one spacing for all routes, coarsening only when the point cap requires it."""
+    if not route_miles or any(not isfinite(miles) or miles < 0.1 for miles in route_miles):
+        raise ValueError("Every route must be at least 0.1 miles long.")
+    if requested == "auto":
+        initial = choose_spacing(min(route_miles))
+    elif requested in (10, 25, 50):
+        initial = int(requested)
+    else:
+        raise ValueError("Spacing must be auto, 10, 25, or 50 miles.")
+
+    candidates = [spacing for spacing in (10, 25, 50) if spacing >= initial]
+    for spacing in candidates:
+        if all(ceil(miles / spacing) + 1 <= max_checkpoints for miles in route_miles):
+            return spacing, spacing != initial
+    raise ValueError(f"Even 50-mile spacing exceeds the {max_checkpoints}-checkpoint limit.")
+
+
 def sample_checkpoints(points: list[LatLon], spacing_miles: float) -> list[SamplePoint]:
     if len(points) < 2:
         raise ValueError("A route needs at least two points")
@@ -70,6 +93,8 @@ def sample_checkpoints(points: list[LatLon], spacing_miles: float) -> list[Sampl
 
     cum = cumulative_miles(points)
     total = cum[-1]
+    if total < 0.1:
+        raise ValueError("A route must be at least 0.1 miles long")
 
     markers = [i * spacing_miles for i in range(int(total // spacing_miles) + 1)]
     if total - markers[-1] > 1e-6:
@@ -84,5 +109,5 @@ def sample_checkpoints(points: list[LatLon], spacing_miles: float) -> list[Sampl
     result = []
     for i, m in enumerate(markers):
         lat, lon = point_at(points, cum, m)
-        result.append(SamplePoint(lat, lon, m, bounds[i + 1] - bounds[i]))
+        result.append(SamplePoint(lat, lon, m, bounds[i], bounds[i + 1]))
     return result

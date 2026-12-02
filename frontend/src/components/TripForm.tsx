@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AnalyzeRequest } from '../types';
+import { AnalyzeRequest, SpacingMiles } from '../types';
 import { getDefaultDeparture, getMinDeparture, getMaxDeparture, formatNumber } from '../utils/format';
 import { Truck, Navigation, Calendar, Scale, Loader2, ArrowRight } from 'lucide-react';
 
@@ -10,6 +10,9 @@ interface TripFormProps {
   initialOrigin?: string;
   initialDestination?: string;
   initialLoadLb?: number;
+  initialSpacing?: SpacingMiles;
+  resolvedOrigin?: string;
+  resolvedDestination?: string;
 }
 
 interface FormErrors {
@@ -28,11 +31,15 @@ export const TripForm: React.FC<TripFormProps> = ({
   initialOrigin = 'Atlanta, GA',
   initialDestination = 'Chicago, IL',
   initialLoadLb = 40000,
+  initialSpacing = 'auto',
+  resolvedOrigin,
+  resolvedDestination,
 }) => {
   const [origin, setOrigin] = useState<string>(initialOrigin);
   const [destination, setDestination] = useState<string>(initialDestination);
   const [departure, setDeparture] = useState<string>(getDefaultDeparture());
   const [loadLb, setLoadLb] = useState<string>(initialLoadLb.toString());
+  const [spacing, setSpacing] = useState<SpacingMiles>(initialSpacing);
   const [errors, setErrors] = useState<FormErrors>({});
 
   const validate = (): boolean => {
@@ -52,7 +59,7 @@ export const TripForm: React.FC<TripFormProps> = ({
       const depDate = new Date(departure);
       const now = new Date();
       const maxDate = new Date();
-      maxDate.setDate(maxDate.getDate() + 7.1);
+      maxDate.setDate(maxDate.getDate() + 10);
 
       // Allow 5 minutes buffer in the past for form fill latency
       const minBuffer = new Date(now.getTime() - 5 * 60 * 1000);
@@ -60,7 +67,7 @@ export const TripForm: React.FC<TripFormProps> = ({
       if (depDate < minBuffer) {
         newErrors.departure = 'Departure cannot be in the past.';
       } else if (depDate > maxDate) {
-        newErrors.departure = 'Departure must be within the next 7 days.';
+        newErrors.departure = 'Departure must be within the next 10 days.';
       }
     }
 
@@ -84,6 +91,7 @@ export const TripForm: React.FC<TripFormProps> = ({
       destination: destination.trim(),
       departure_time: departure,
       load_lb: Math.round(Number(loadLb)),
+      spacing_miles: spacing,
     });
   };
 
@@ -126,6 +134,11 @@ export const TripForm: React.FC<TripFormProps> = ({
           {errors.origin && (
             <p className="mt-1 text-[11px] text-red-600 font-medium">{errors.origin}</p>
           )}
+          {resolvedOrigin && (
+            <p className="mt-1 text-[10px] text-slate-500 truncate" title={resolvedOrigin}>
+              Using: {resolvedOrigin}
+            </p>
+          )}
         </div>
 
         <div>
@@ -155,6 +168,11 @@ export const TripForm: React.FC<TripFormProps> = ({
           </div>
           {errors.destination && (
             <p className="mt-1 text-[11px] text-red-600 font-medium">{errors.destination}</p>
+          )}
+          {resolvedDestination && (
+            <p className="mt-1 text-[10px] text-slate-500 truncate" title={resolvedDestination}>
+              Using: {resolvedDestination}
+            </p>
           )}
         </div>
       </div>
@@ -233,6 +251,30 @@ export const TripForm: React.FC<TripFormProps> = ({
           )}
         </div>
       </div>
+
+      <fieldset className="space-y-1.5" disabled={isLoading}>
+        <legend className="text-xs font-semibold text-slate-700">Weather checkpoint spacing</legend>
+        <div className="grid grid-cols-4 gap-1" role="group" aria-label="Weather checkpoint spacing">
+          {(['auto', 10, 25, 50] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={spacing === value}
+              onClick={() => setSpacing(value)}
+              className={`py-1.5 text-[11px] font-mono border rounded transition-colors ${
+                spacing === value
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              {value === 'auto' ? 'Auto' : `${value} mi`}
+            </button>
+          ))}
+        </div>
+        <p className="text-[10px] text-slate-500">
+          Applies one interval to every route; dense requests may be coarsened at the service limit.
+        </p>
+      </fieldset>
 
       {/* Quick Weight Selectors */}
       <div className="flex items-center gap-1.5 pt-0.5">

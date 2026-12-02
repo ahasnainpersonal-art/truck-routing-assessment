@@ -1,6 +1,6 @@
 import React from 'react';
 import { RouteResult } from '../types';
-import { formatDuration, formatDistance, formatLocalEta, getRouteLetter } from '../utils/format';
+import { formatDuration, formatDistance, formatZonedEta, getRouteLetter } from '../utils/format';
 import { getRiskBadgeStyle, getRiskLabel } from '../utils/risk';
 import { RiskBar } from './RiskBar';
 import { CheckCircle2, Clock, MapPin, Gauge } from 'lucide-react';
@@ -18,7 +18,9 @@ export const RouteCard: React.FC<RouteCardProps> = ({
 }) => {
   const letter = getRouteLetter(route.rank);
   const worstRiskStyle = getRiskBadgeStyle(route.summary.worst_risk);
-  const lastEta = route.checkpoints[route.checkpoints.length - 1]?.eta || '';
+  const lastCheckpoint = route.checkpoints[route.checkpoints.length - 1];
+  const lastEta = lastCheckpoint?.eta || '';
+  const etaLabel = lastCheckpoint ? formatZonedEta(lastEta, lastCheckpoint.tz) : '--:--';
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -108,8 +110,8 @@ export const RouteCard: React.FC<RouteCardProps> = ({
             <MapPin className="w-3 h-3 text-slate-400" />
             <span>Est. Arrival</span>
           </div>
-          <div className="font-semibold text-slate-900 mt-0.5 truncate text-[11px]" title={formatLocalEta(lastEta)}>
-            {formatLocalEta(lastEta)}
+          <div className="font-semibold text-slate-900 mt-0.5 truncate text-[11px]" title={etaLabel}>
+            {etaLabel}
           </div>
         </div>
 

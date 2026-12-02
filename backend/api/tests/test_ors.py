@@ -44,7 +44,10 @@ def mock_directions(alt_handler):
         return alt_handler(via)
 
     responses.add_callback(
-        responses.POST, f"{BASE}/v2/directions/driving-hgv/geojson", callback=callback, content_type="application/json"
+        responses.POST,
+        f"{BASE}/openrouteservice/v2/directions/driving-hgv/geojson",
+        callback=callback,
+        content_type="application/json",
     )
 
 
@@ -58,33 +61,42 @@ def router():
 
 
 # -- geocoder ---------------------------------------------------------------
+def test_geocoder_accepts_lat_lon_without_network():
+    location = OrsGeocoder("KEY", BASE).geocode("32.78,-96.8")
+    assert location.coordinates == (32.78, -96.8)
+
+
 @responses.activate
 def test_geocode_returns_lat_lon_not_lon_lat():
     responses.add(
-        responses.GET, f"{BASE}/geocode/search", json={"features": [{"geometry": {"coordinates": [-96.8, 32.78]}}]}
+        responses.GET,
+        f"{BASE}/pelias/v1/search",
+        json={"features": [{"geometry": {"coordinates": [-96.8, 32.78]}}]},
     )
-    assert OrsGeocoder("KEY", BASE).geocode("Dallas, TX") == (32.78, -96.8)
+    location = OrsGeocoder("KEY", BASE).geocode("Dallas, TX")
+    assert location.coordinates == (32.78, -96.8)
+    assert location.resolved_address == "Dallas, TX"
     query = responses.calls[0].request.url
     assert "boundary.country=US" in query and "api_key=KEY" in query
 
 
 @responses.activate
 def test_geocode_no_match_is_location_not_found():
-    responses.add(responses.GET, f"{BASE}/geocode/search", json={"features": []})
+    responses.add(responses.GET, f"{BASE}/pelias/v1/search", json={"features": []})
     with pytest.raises(LocationNotFound):
         OrsGeocoder("KEY", BASE).geocode("zzzz")
 
 
 @responses.activate
 def test_bad_key_gives_a_helpful_message():
-    responses.add(responses.GET, f"{BASE}/geocode/search", status=403, json={"error": "Access denied"})
+    responses.add(responses.GET, f"{BASE}/pelias/v1/search", status=403, json={"error": "Access denied"})
     with pytest.raises(ProviderError, match="API key"):
         OrsGeocoder("KEY", BASE).geocode("Dallas")
 
 
 @responses.activate
 def test_server_errors_are_retried_then_reported():
-    responses.add(responses.GET, f"{BASE}/geocode/search", status=503)
+    responses.add(responses.GET, f"{BASE}/pelias/v1/search", status=503)
     with pytest.raises(ProviderError, match="internal error"):
         OrsGeocoder("KEY", BASE).geocode("Dallas")
     assert len(responses.calls) == 3  # first try + 2 retries
@@ -108,7 +120,7 @@ def test_request_asks_for_truck_profile_with_unlimited_snap_radius(router):
     assert request.headers["Authorization"] == "KEY"
     body = json.loads(request.body)
     assert body["radiuses"] == [-1, -1] and body["instructions"] is False
-    assert request.url.endswith("/v2/directions/driving-hgv/geojson")
+    assert request.url.endswith("/openrouteservice/v2/directions/driving-hgv/geojson")
 
 
 @responses.activate
@@ -141,9 +153,10 @@ def test_failed_alternative_does_not_break_the_request(router):
 def test_unroutable_base_is_route_not_found(router):
     responses.add(
         responses.POST,
-        f"{BASE}/v2/directions/driving-hgv/geojson",
+        f"{BASE}/openrouteservice/v2/directions/driving-hgv/geojson",
         status=404,
         json={"error": {"code": 2010, "message": "Could not find routable point"}},
     )
-    with pytest.raises(RouteNotFound, match="routable point"):
+    with pytest.raises(RouteNotFound, match="No drivable truck route") as exc_info:
         router.get_routes(DALLAS, HOUSTON)
+    assert exc_info.value.detail == "Could not find routable point"

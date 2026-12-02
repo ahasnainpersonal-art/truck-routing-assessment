@@ -12,6 +12,7 @@ Boundary decisions (the spec table leaves these ambiguous):
 
 from dataclasses import dataclass
 from enum import IntEnum
+from math import isfinite
 
 
 class Risk(IntEnum):
@@ -28,7 +29,19 @@ class Risk(IntEnum):
         return self.name.replace("_", " ").title()
 
 
+def _validate_nonnegative_finite(name: str, value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite number.")
+    number = float(value)
+    if not isfinite(number):
+        raise ValueError(f"{name} must be a finite number.")
+    if number < 0:
+        raise ValueError(f"{name} cannot be negative (got {value})")
+    return number
+
+
 def classify_wind(mph: float) -> Risk:
+    mph = _validate_nonnegative_finite("wind_mph", mph)
     if mph < 25:
         return Risk.LOW
     if mph < 35:
@@ -41,6 +54,7 @@ def classify_wind(mph: float) -> Risk:
 
 
 def classify_rain(inches_per_hour: float) -> Risk:
+    inches_per_hour = _validate_nonnegative_finite("rain_in_hr", inches_per_hour)
     if inches_per_hour < 0.10:
         return Risk.LOW
     if inches_per_hour <= 0.25:
@@ -53,6 +67,7 @@ def classify_rain(inches_per_hour: float) -> Risk:
 
 
 def classify_snow(inches_per_hour: float) -> Risk:
+    inches_per_hour = _validate_nonnegative_finite("snow_in_hr", inches_per_hour)
     if inches_per_hour < 0.5:
         return Risk.LOW
     if inches_per_hour <= 1.0:
@@ -66,6 +81,8 @@ def classify_snow(inches_per_hour: float) -> Risk:
 
 def apply_load_rules(wind_mph: float, load_lb: float) -> Risk:
     """Minimum risk forced by the load rules (LOW means no override)."""
+    wind_mph = _validate_nonnegative_finite("wind_mph", wind_mph)
+    load_lb = _validate_nonnegative_finite("load_lb", load_lb)
     if wind_mph >= 55:
         return Risk.NO_TRAVEL  # any load
     if 45 <= wind_mph < 55 and load_lb > 30_000:
@@ -94,14 +111,10 @@ def assess_weather(
     wind_mph: float, rain_in_hr: float, snow_in_hr: float, load_lb: float
 ) -> WeatherAssessment:
     """Final risk = worst of wind, rain, snow, and the load-rule override."""
-    for name, value in (
-        ("wind_mph", wind_mph),
-        ("rain_in_hr", rain_in_hr),
-        ("snow_in_hr", snow_in_hr),
-        ("load_lb", load_lb),
-    ):
-        if value < 0:
-            raise ValueError(f"{name} cannot be negative (got {value})")
+    wind_mph = _validate_nonnegative_finite("wind_mph", wind_mph)
+    rain_in_hr = _validate_nonnegative_finite("rain_in_hr", rain_in_hr)
+    snow_in_hr = _validate_nonnegative_finite("snow_in_hr", snow_in_hr)
+    load_lb = _validate_nonnegative_finite("load_lb", load_lb)
 
     wind = classify_wind(wind_mph)
     rain = classify_rain(rain_in_hr)
@@ -110,7 +123,9 @@ def assess_weather(
 
     level = max(wind, rain, snow, load)
 
-    if load > max(wind, rain, snow):
+    if level == Risk.LOW:
+        driver = "none"
+    elif load > max(wind, rain, snow):
         driver = "load"
     else:
         driver = max(

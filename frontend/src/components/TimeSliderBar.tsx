@@ -13,6 +13,8 @@ interface TimeSliderBarProps {
   onToggleHeatmap: () => void;
   isLoading: boolean;
   error: string | null;
+  originTimeZone: string;
+  onRetry: () => void;
 }
 
 export const TimeSliderBar: React.FC<TimeSliderBarProps> = ({
@@ -26,8 +28,10 @@ export const TimeSliderBar: React.FC<TimeSliderBarProps> = ({
   onToggleHeatmap,
   isLoading,
   error,
+  originTimeZone,
+  onRetry,
 }) => {
-  const timeLabel = formatSliderTime(startTimeIso, sliderHour);
+  const timeLabel = formatSliderTime(startTimeIso, sliderHour, originTimeZone);
 
   return (
     <div
@@ -58,13 +62,13 @@ export const TimeSliderBar: React.FC<TimeSliderBarProps> = ({
               {timeLabel}
             </span>
             <span className="text-[10px] text-slate-400 font-mono">
-              Departure Forecast Model
+              Origin local time
             </span>
           </div>
         </div>
 
         {/* Center: Range Slider (0..hours) */}
-        <div className="flex-1 min-w-[160px] sm:mx-2 flex flex-col justify-center">
+        <div className="flex-1 min-w-40 sm:mx-2 flex flex-col justify-center">
           <div className="relative flex items-center">
             <input
               type="range"
@@ -100,9 +104,17 @@ export const TimeSliderBar: React.FC<TimeSliderBarProps> = ({
           )}
 
           {error && !isLoading && (
-            <div className="flex items-center gap-1 text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded text-[10px] font-medium">
+            <div className="flex items-center gap-1 text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded text-[10px] font-medium max-w-55">
               <AlertCircle className="w-3 h-3 text-amber-600 shrink-0" />
-              <span>{error}</span>
+              <span className="truncate" title={error}>{error}</span>
+              <button
+                type="button"
+                onClick={onRetry}
+                className="shrink-0 underline underline-offset-2"
+                aria-label="Retry heatmap loading"
+              >
+                Retry
+              </button>
             </div>
           )}
 
