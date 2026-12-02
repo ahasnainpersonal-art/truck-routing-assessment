@@ -65,3 +65,8 @@ def test_timezone_name_falls_back_to_origin_when_lookup_returns_none(monkeypatch
 
 def test_origin_timezone_is_found_from_coordinates():
     assert timezone_name(33.749, -84.388) == "America/New_York"
+
+
+def test_fallback_zone_works_without_timezonefinder(monkeypatch):
+    monkeypatch.setattr("api.services.time_utils._finder", lambda: None)
+    assert timezone_name(33.749, -84.388) == "America/New_York"

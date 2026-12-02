@@ -4,7 +4,10 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
-from timezonefinder import TimezoneFinder
+try:
+    from timezonefinder import TimezoneFinder
+except ImportError:
+    TimezoneFinder = None
 
 
 class InvalidDepartureTime(ValueError):
@@ -12,13 +15,44 @@ class InvalidDepartureTime(ValueError):
 
 
 @lru_cache(maxsize=1)
-def _finder() -> TimezoneFinder:
-    return TimezoneFinder(in_memory=True)
+def _finder():
+    if TimezoneFinder is None:
+        return None
+    try:
+        return TimezoneFinder(in_memory=True)
+    except Exception:
+        return None
+
+
+def _fallback_us_zone(lat: float, lon: float) -> str | None:
+    if not (24 <= lat <= 50 and -125 <= lon <= -66):
+        return None
+    if lon >= -84:
+        if lat >= 42:
+            return "America/New_York"
+        return "America/Chicago"
+    if lon >= -102:
+        return "America/Chicago"
+    if lon >= -115:
+        return "America/Denver"
+    if lon >= -125:
+        if lat >= 42:
+            return "America/Los_Angeles"
+        return "America/Los_Angeles"
+    return None
 
 
 @lru_cache(maxsize=8192)
 def _zone_for_rounded_point(lat: float, lon: float) -> str | None:
-    return _finder().timezone_at(lat=lat, lng=lon)
+    finder = _finder()
+    if finder is not None:
+        try:
+            zone = finder.timezone_at(lat=lat, lng=lon)
+            if zone:
+                return zone
+        except Exception:
+            pass
+    return _fallback_us_zone(lat, lon)
 
 
 def timezone_name(lat: float, lon: float, fallback: str | None = None) -> str | None:
